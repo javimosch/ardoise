@@ -33,3 +33,6 @@ forma is GPL-3.0-or-later: run only, never committed or shipped.
 
 ## Not done
 Screen size is fixed at 1920x1080. No automated tests. No echo cancellation: use a headset.
+
+## License
+MIT, see [LICENSE](LICENSE). forma (GPL-3.0-or-later) is not part of this repo.
