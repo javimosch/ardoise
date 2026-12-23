@@ -1,6 +1,6 @@
 #!/bin/sh
 # Spike build of the connection and overlay for Windows x86-64.
-# Needs zig, a machin with javimosch/machin#846 and #848, RAYLIB_WIN (raylib mingw release dir)
+# Needs zig, machin v0.153.0 or later, RAYLIB_WIN (raylib mingw release dir)
 # and OPENSSL_WIN (msys2 ucrt64 openssl dir with include/ and lib/).
 set -e
 cd "$(dirname "$0")/../.."

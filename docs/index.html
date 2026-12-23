@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ardoise: a voice teacher that points at things on your screen</title>
+<meta name="description" content="Talk to it, and it looks at your focused window and draws arrows and labels on top of it. A Linux spike written in machin, using OpenRouter realtime.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ardoise: a voice teacher that points at things on your screen">
+<meta property="og:description" content="Talk to it, and it draws arrows and labels over the window you are looking at. Linux spike, written in machin.">
+<meta property="og:url" content="https://javimosch.github.io/ardoise/">
+<meta property="og:image" content="https://javimosch.github.io/ardoise/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--bg:#1e2b30;--panel:#263540;--ink:#f3efe4;--mute:#b9b4a6;--chalk:#f2d16b;--wood:#c9a96e;--line:#3a4a52}
+@media (prefers-color-scheme:light){:root{--bg:#f6f1e4;--panel:#fffaf0;--ink:#1e2b30;--mute:#5a625f;--chalk:#8a6a00;--wood:#a8864a;--line:#d9cfb8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Georgia,"DejaVu Serif",serif}
+a{color:var(--chalk)}
+code,pre,.mono{font-family:ui-monospace,"DejaVu Sans Mono",Menlo,monospace}
+.wrap{max-width:860px;margin:0 auto;padding:0 22px}
+nav{display:flex;justify-content:space-between;align-items:center;padding:18px 0;font-size:15px}
+nav b{display:flex;align-items:center;gap:10px;font-size:19px}
+nav img{width:30px;height:30px}
+nav a{margin-left:18px;color:var(--mute);text-decoration:none}
+.hero{display:flex;gap:40px;align-items:center;padding:44px 0 30px}
+.hero img{width:170px;flex:none}
+h1{font-size:clamp(34px,6vw,54px);line-height:1.1;margin:0 0 14px;letter-spacing:-1px}
+.lead{font-size:20px;color:var(--mute);margin:0 0 22px}
+.btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid var(--wood);color:var(--ink);text-decoration:none;font-size:15px;margin:0 10px 10px 0}
+.btn.p{background:var(--wood);color:#1e2b30;font-weight:700}
+.badge{display:inline-block;border:1px dashed var(--chalk);color:var(--chalk);border-radius:6px;padding:2px 10px;font-size:13px;margin-bottom:14px}
+section{padding:26px 0;border-top:1px solid var(--line)}
+h2{font-size:26px;margin:0 0 12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h3{margin:0 0 6px;font-size:17px}.card p{margin:0;color:var(--mute);font-size:15px}
+pre{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--wood);border-radius:8px;padding:14px 16px;overflow:auto;font-size:14px;line-height:1.5}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.stat{text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.stat b{display:block;font-size:26px;color:var(--chalk)}.stat span{font-size:14px;color:var(--mute)}
+ul{padding-left:20px}li{margin:4px 0}
+footer{padding:26px 0 40px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:600px){.hero{flex-direction:column;align-items:flex-start;gap:18px}.hero img{width:96px}}
+</style></head><body><div class="wrap">
+<nav><b><img src="icon.svg" alt="">ardoise</b><span><a href="#how">How it works</a><a href="#run">Run it</a><a href="#limits">Limits</a><a href="https://github.com/javimosch/ardoise">GitHub</a></span></nav>
+<div class="hero"><img src="icon.svg" alt="A slate with a chalk arrow pointing at a ringed spot">
+<div><span class="badge mono">spike · Linux only</span>
+<h1>A voice teacher that points at things on your screen.</h1>
+<p class="lead">Open any window and talk. Ardoise looks at it, answers by voice, and draws arrows and labels right on top of it.</p>
+<a class="btn p" href="https://github.com/javimosch/ardoise">Get the source</a><a class="btn" href="#run">Run it</a></div></div>
+
+<section id="how"><h2>How it works</h2>
+<div class="cards">
+<div class="card"><h3>You talk</h3><p>A live speech-to-speech session over OpenRouter realtime. You can interrupt it, because sending and receiving run at the same time.</p></div>
+<div class="card"><h3>It looks</h3><p>When the teacher needs to see, it sends a picture of the focused window only to a vision model. A local watcher notices when the window changes and sends no image.</p></div>
+<div class="card"><h3>It points</h3><p>The model returns positions; a transparent, click-through overlay draws arrows, labels and shapes over your apps. A small Stop button sits at the top centre.</p></div>
+</div>
+<p style="margin-top:16px">It can also draw 2D shapes and text on its own, and build simple 3D models. Expect schematic quality there: the pointing is the part that works well.</p></section>
+
+<section><h2>What it costs to run</h2>
+<div class="stats">
+<div class="stat"><b>~$0.025</b><span>per minute of voice (Gemini 3.8 Live)</span></div>
+<div class="stat"><b>~$0.002</b><span>per look or pointing call</span></div>
+<div class="stat"><b>1 binary</b><span>written in machin, bring your own key</span></div></div>
+<p style="margin-top:14px;color:var(--mute);font-size:15px">Measured during development, one session each. The realtime session reserves budget: a key limited to $1 was refused, $2 worked.</p></section>
+
+<section id="run"><h2>Run it</h2>
+<pre>export OPENROUTER_API_KEY=...
+./build.sh              # needs machin v0.153.0 or later
+build/ardoise start     # starts the call, overlay and Stop button
+build/ardoise guide     # every command, as JSON</pre>
+<p>You need X11 with a compositor, PulseAudio and a headset (there is no echo cancellation). A raylib 5.0 static release goes in <code>vendor/</code>. The 3D path also needs <code>node</code>, <code>cell</code> and forma, which is GPL-3.0-or-later and so is run, never shipped.</p>
+<p>No microphone needed to try the pointing: <code>ardoise serve --no-mic</code>, then <code>ardoise say "where is the CPU?"</code>.</p></section>
+
+<section id="limits"><h2>Limits, plainly</h2>
+<ul>
+<li>A spike. Linux and X11 only; the screen size is fixed at 1920x1080.</li>
+<li>No automated tests, and the Stop button was never click-tested in the live app.</li>
+<li>A Windows build of the connection and overlay exists in <code>spike/windows</code>; it was only checked under Wine.</li>
+<li>Your focused window is sent to a third-party model whenever the teacher looks. Keep private windows unfocused.</li>
+<li>Arrows are cleared, not tracked, when you scroll or switch windows.</li>
+</ul></section>
+
+<footer>ardoise is an experiment built with <a href="https://github.com/javimosch/machin">machin</a>. Source: <a href="https://github.com/javimosch/ardoise">github.com/javimosch/ardoise</a>.</footer>
+</div></body></html>

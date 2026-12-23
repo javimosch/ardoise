@@ -5,7 +5,7 @@ description: Build, run, test and debug ardoise (voice tutor that draws on the s
 # ardoise-dev
 
 ## Build and test
-- `./build.sh` needs machin main with javimosch/machin#846 (concurrent wss send/recv) and, for Windows, #848.
+- `./build.sh` needs machin v0.153.0 or later (concurrent wss send/recv; Windows wss-only builds).
 - No microphone needed: `ardoise draw`, `ardoise point A,B`, `ardoise serve --no-mic` + text written to `$ARDOISE_DIR/say.txt`.
 - Commands that call OpenRouter need `OPENROUTER_API_KEY` in the environment.
 - `ARDOISE_DIR` isolates a test run; `ARDOISE_WINDOW=<xid>` pins the window `look`/`point` read, so tests never capture private windows.

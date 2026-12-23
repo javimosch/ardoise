@@ -11,6 +11,6 @@ Transparency, click-through, always-on-top, DPI scaling, the Arial font (absent 
 the Stop button, audio, screen capture.
 
 ## Gotchas
-- Needs machin main with #846 and #848 (no workaround any more).
+- Needs machin v0.153.0 or later.
 - raylib vs windows.h names clash: `-DNOGDI -DNOUSER`.
 - `--static-link` is native-only; put only libraylib.a in the -L dir.

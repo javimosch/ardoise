@@ -1,5 +1,5 @@
 #!/bin/sh
-# MACHIN must include https://github.com/javimosch/machin/pull/846 (wss send while receiving).
+# Needs machin v0.153.0 or later (wss send while receiving).
 set -e
 cd "$(dirname "$0")"
 M=${MACHIN:-machin}

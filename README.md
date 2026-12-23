@@ -1,9 +1,11 @@
+<p align="center"><img src="docs/icon.svg" width="112" alt="ardoise"></p>
+
 # ardoise
 
-A voice teacher that draws on your screen: 2D shapes, text and 3D models over your desktop. A spike, written in [machin](https://github.com/javimosch/machin).
+A voice teacher that looks at your focused window and points at things on it with arrows and labels, over your desktop. It can also draw 2D shapes and simple 3D models. A Linux spike, written in [machin](https://github.com/javimosch/machin). Site: https://javimosch.github.io/ardoise/
 
 ## Run
-    ./build.sh            # MACHIN=... must include javimosch/machin#846
+    ./build.sh            # needs machin v0.153.0 or later
     ./install-shortcut.sh # desktop icon "Ardoise"
     build/ardoise start   # build/ardoise guide for all commands
 
