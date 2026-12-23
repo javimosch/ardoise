@@ -1,0 +1,36 @@
+// Spike: can the Windows build hold the realtime session and send while receiving?
+func feed(ws, sent) {
+	silence := ""
+	for i, _ := range make([]int, 640) { silence = silence + "AAAA" }
+	for i, _ := range make([]int, 150) {
+		wss_send(ws, "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + silence + "\"}")
+		sleep(40)
+	}
+	sent <- 1
+}
+
+func main() {
+	started := now_ms()
+	ws := wss_open("wss://openrouter.ai/api/alpha/realtime?model=google/gemini-3.8-live", []string{"Authorization: Bearer " + env("OPENROUTER_API_KEY")})
+	if ws == 0 { println("FAIL: could not connect")  exit(1) }
+	println("connected in " + str(now_ms() - started) + " ms")
+	wss_send(ws, "{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"output_modalities\":[\"audio\"],\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000},\"turn_detection\":{\"type\":\"server_vad\"}},\"output\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000}}}}}")
+	wss_send(ws, "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Say hello in one short sentence.\"}]}}")
+	wss_send(ws, "{\"type\":\"response.create\"}")
+	sent := make(chan int)
+	go feed(ws, sent)
+	audio := 0
+	bytes_in := 0
+	for true {
+		msg := wss_recv(ws)
+		if msg == "" { println("socket closed")  break }
+		t, e := json_get(msg, ".type")
+		if contains(t, "audio.delta") { audio = audio + 1  d, e2 := json_get(msg, ".delta")  bytes_in = bytes_in + len(d) } else { println(t) }
+		if contains(t, "error") { println(substr(msg, 0, 300)) }
+		if contains(t, "response.done") { break }
+		if now_ms() - started > 20000 { break }
+	}
+	<-sent
+	println("RESULT audio_deltas=" + str(audio) + " base64_bytes=" + str(bytes_in) + " sent 150 chunks while receiving")
+	wss_close(ws)
+}

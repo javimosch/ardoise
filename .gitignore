@@ -1,0 +1,9 @@
+vendor/
+textures/
+build/
+*.mfl
+site/
+leads/
+.claude/settings.local.json
+.env
+*.key

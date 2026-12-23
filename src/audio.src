@@ -1,0 +1,55 @@
+extern "pulse-simple" {
+	link "pulse-simple"
+	fn pa_simple_new(ptr, string, i32, ptr, string, ptr, ptr, ptr, ptr) ptr
+	fn pa_simple_read(ptr, ptr, i64, ptr) i32
+	fn pa_simple_write(ptr, ptr, i64, ptr) i32
+	fn pa_simple_flush(ptr, ptr) i32
+}
+
+// 24 kHz mono s16le in both directions. record: dir 2, playback: dir 1.
+func audio_open(record) (h) {
+	spec := alloc(12)
+	poke_i32(spec, 0, 3)
+	poke_i32(spec, 4, 24000)
+	poke_u8(spec, 8, 1)
+	attr := alloc(20)
+	for i, _ := range make([]int, 5) { poke_i32(attr, i * 4, 0 - 1) }
+	dirn := 1
+	if record { dirn = 2  poke_i32(attr, 16, 1920) } else { poke_i32(attr, 4, 14400) }
+	h = pa_simple_new(0, "ardoise", dirn, 0, "voice", spec, 0, attr, 0)
+	free(spec)
+	free(attr)
+}
+
+func play(h, pcm) {
+	n := len(pcm)
+	p := alloc(n)
+	for i, _ := range make([]int, n) { poke_u8(p, i, byte_at(pcm, i)) }
+	pa_simple_write(h, p, n, 0)
+	free(p)
+}
+
+// audiotest records one second (level only, nothing kept) and plays a short beep.
+func audiotest() {
+	r := audio_open(true)
+	w := audio_open(false)
+	if r == 0 || w == 0 { fail(100, "integration", "could not open pulse audio") }
+	p := alloc(48000)
+	rc := pa_simple_read(r, p, 48000, 0)
+	peak := 0
+	for i, _ := range make([]int, 24000) {
+		v := peek_u8(p, i * 2) + 256 * peek_u8(p, i * 2 + 1)
+		if v > 32767 { v = 65536 - v }
+		if v > peak { peak = v }
+	}
+	q2 := alloc(9600)
+	for i, _ := range make([]int, 4800) {
+		v := int(3000.0 * sin(float(i) * 0.115))
+		if v < 0 { v = v + 65536 }
+		poke_u8(q2, i * 2, v % 256)
+		poke_u8(q2, i * 2 + 1, v / 256)
+	}
+	wc := pa_simple_write(w, q2, 9600, 0)
+	sleep(400)
+	println("{\"ok\":true,\"mic_read\":" + str(rc) + ",\"mic_peak\":" + str(peak) + ",\"speaker_write\":" + str(wc) + "}")
+}

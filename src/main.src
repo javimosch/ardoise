@@ -1,0 +1,111 @@
+func fail(code, kind, message) {
+	println("{\"ok\":false,\"error\":{\"code\":" + str(code) + ",\"type\":" + q(kind) + ",\"message\":" + q(message) + "}}")
+	exit(code)
+}
+
+func self_path() (p) {
+	p = env("ARDOISE_BIN")
+	if p == "" { p = args()[0] }
+}
+
+func app_dir() (d) {
+	d = env("ARDOISE_HOME")
+	if d == "" { d = env("HOME") + "/ai/ardoise" }
+}
+
+func sh(s) (out) { out = "'" + replace(s, "'", "'\\''") + "'" }
+
+// pid_of is the live pid of a part, 0 when it is gone or the pid now belongs to something else.
+func pid_of(name) (pid) {
+	p := parse_int(trim(read_file(dir() + "/" + name + ".pid")))
+	if p <= 0 { return }
+	code, out, err := exec("tr '\\0' ' ' </proc/" + str(p) + "/cmdline 2>/dev/null")
+	if code == 0 && contains(out, "ardoise") && contains(out, name) { pid = p }
+}
+
+func spawn(name, cmd) {
+	d := dir()
+	system("setsid " + cmd + " >>" + sh(d + "/" + name + ".log") + " 2>&1 </dev/null & echo $! >" + sh(d + "/" + name + ".pid"))
+}
+
+func start(model, use_mic) {
+	if pid_of("serve") != 0 { println("{\"ok\":true,\"already_running\":true}")  return }
+	if env("DISPLAY") == "" { fail(80, "invalid_args", "DISPLAY is not set") }
+	remove(dir() + "/say.txt")
+	clear_board()
+	serve := sh(self_path()) + " serve --model " + sh(model)
+	if !use_mic { serve = serve + " --no-mic" }
+	remove(dir() + "/ready")
+	spawn("serve", serve)
+	for _, t := range make([]int, 40) {
+		sleep(300)
+		if read_file(dir() + "/ready") != "" || pid_of("serve") == 0 { break }
+	}
+	if read_file(dir() + "/ready") == "" {
+		lines := split(trim(read_file(dir() + "/serve.log")), "\n")
+		last := lines[len(lines) - 1]
+		stop()
+		system("notify-send ardoise " + sh("The call could not start. " + last) + " 2>/dev/null")
+		fail(100, "integration", "the voice session did not come up: " + last)
+	}
+	spawn("overlay", sh(self_path()) + " overlay")
+	spawn("pill", sh(self_path()) + " pill")
+	println("{\"ok\":true,\"model\":" + q(model) + ",\"log\":" + q(dir() + "/serve.log") + "}")
+}
+
+func kill_part(name) {
+	p := pid_of(name)
+	if p != 0 { system("kill -TERM -- -" + str(p) + " 2>/dev/null || kill -TERM " + str(p)) }
+	remove(dir() + "/" + name + ".pid")
+}
+
+// stop kills each part's whole process group (setsid made the pid its leader).
+func stop() {
+	for _, name := range []string{"serve", "overlay", "pill"} {
+		kill_part(name)
+	}
+	clear_board()
+}
+
+func status() {
+	println("{\"ok\":true,\"voice\":" + str(pid_of("serve") != 0) + ",\"overlay\":" + str(pid_of("overlay") != 0) + ",\"stop_button\":" + str(pid_of("pill") != 0) + ",\"shapes\":" + str(len(load_scene().shapes)) + ",\"model\":" + q(load_model().path) + ",\"dir\":" + q(dir()) + "}")
+}
+
+func usage() (s) {
+	s = "ardoise: a voice teacher that draws on your screen. JSON on stdout.\n  start [--model ID] [--no-mic]   start the call (overlay + Stop button)\n  stop                            end it\n  status                          what is running\n  say TEXT                        say something to the teacher by text\n  draw JSON                       draw without the voice: {\"title\",\"clear\",\"shapes\":[{\"k\":\"text|line|arrow|rect|circle\",\"x\",\"y\",\"x2\",\"y2\",\"r\",\"text\",\"color\",\"size\"}]} on a 1600x900 canvas\n  show NAME DESCRIPTION           build and show a 3D model (needs OPENROUTER_API_KEY)\n  clear                           erase the board\n  look                            describe the focused window (sends a picture of it to the vision model)\n  point A,B,C                     put arrows and labels on those things in the focused window\n  audiotest                       check the microphone and speaker\n  shot FILE.png                   render the board once to a PNG\nLogs and state: $XDG_RUNTIME_DIR/ardoise. Env: ARDOISE_SCRIPT_MODEL."
+}
+
+func main() {
+	a := args()
+	cmd := "help"
+	if len(a) > 1 { cmd = a[1] }
+	model := "google/gemini-3.8-live"
+	use_mic := true
+	for i, _ := range a {
+		if a[i] == "--model" && i + 1 < len(a) { model = a[i + 1] }
+		if a[i] == "--no-mic" { use_mic = false }
+	}
+	if cmd == "start" { start(model, use_mic) } else if cmd == "stop" { stop()  println("{\"ok\":true}") }
+	else if cmd == "status" { status() } else if cmd == "serve" { session(model, use_mic) }
+	else if cmd == "audiotest" { audiotest() }
+	else if cmd == "overlay" { overlay("") } else if cmd == "pill" { pill() }
+	else if cmd == "shot" && len(a) > 2 { overlay(a[2]) }
+	else if cmd == "say" && len(a) > 2 {
+		if pid_of("serve") == 0 { fail(92, "not_found", "no call is running") }
+		save("say.txt", a[2])
+		println("{\"ok\":true}")
+	} else if cmd == "draw" && len(a) > 2 {
+		if !json_valid(a[2]) { fail(82, "validation", "not valid JSON") }
+		println("{\"ok\":true,\"result\":" + q(run_tool("draw", a[2])) + "}")
+	} else if cmd == "look" {
+		println("{\"ok\":true,\"result\":" + q(look("")) + "}")
+	} else if cmd == "point" && len(a) > 2 {
+		println("{\"ok\":true,\"result\":" + q(point_at(split(a[2], ","))) + "}")
+	} else if cmd == "show" && len(a) > 3 {
+		save("request.json", json(ShowArgs{name: a[2], description: a[3], caption: a[2]}))
+		build_model()
+	} else if cmd == "model" { build_model() }
+	else if cmd == "clear" { clear_board()  println("{\"ok\":true}") }
+	else if cmd == "help" || cmd == "guide" || cmd == "--help" { println(usage()) }
+	else { fail(80, "invalid_args", "unknown command or missing argument; run ardoise guide") }
+}

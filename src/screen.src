@@ -1,0 +1,159 @@
+type Win struct { id string  x int  y int  w int  h int }
+type Found struct { name string  point []float }
+type PointArgs struct { items []string }
+type LookArgs struct { question string }
+
+// target is the window the learner is focused on (never the whole desktop). ARDOISE_WINDOW pins one for tests.
+func target() (w) {
+	id := env("ARDOISE_WINDOW")
+	if id == "" {
+		c, o, e := exec("xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | grep -o '0x[0-9a-f]*' | head -1")
+		id = trim(o)
+	}
+	if id == "" || id == "0x0" { return }
+	code, out, err := exec("xwininfo -id " + sh(id) + " 2>/dev/null")
+	if code != 0 { return }
+	for _, line := range split(out, "\n") {
+		p := split(trim(line), ":")
+		if len(p) < 2 { continue }
+		v := parse_int(trim(p[len(p) - 1]))
+		if has_prefix(trim(line), "Absolute upper-left X") { w.x = v }
+		if has_prefix(trim(line), "Absolute upper-left Y") { w.y = v }
+		if p[0] == "Width" { w.w = v }
+		if p[0] == "Height" { w.h = v }
+	}
+	if w.w > 0 { w.id = id }
+}
+
+// signature is a tiny local thumbnail of a window; it never leaves the machine.
+func signature(id) (s) {
+	f := dir() + "/sig.gray"
+	c, o, e := exec("timeout 5 import -silent -window " + sh(id) + " -resize '48x27!' -depth 8 gray:" + sh(f) + " 2>&1")
+	if c == 0 { s = read_file_bytes(f) }
+}
+
+func differs(a, b) (yes) {
+	if len(a) != len(b) || len(a) == 0 { return true }
+	sum := 0
+	for i, _ := range make([]int, len(a)) {
+		d := byte_at(a, i) - byte_at(b, i)
+		if d < 0 { d = 0 - d }
+		sum = sum + d
+	}
+	yes = sum > len(a) * 3
+}
+
+// ask_vision sends one picture of the window to the vision model.
+func ask_vision(w, prompt) (reply) {
+	save("seeing", str(now_ms()))
+	shot := dir() + "/window.jpg"
+	c, o, e := exec("timeout 8 import -silent -window " + sh(w.id) + " -resize '1280x1280>' -quality 85 " + sh(shot) + " 2>&1")
+	img := read_file_bytes(shot)
+	remove(shot)
+	if c != 0 || len(img) == 0 { log_line("capture failed " + substr(o + e, 0, 200))  return }
+	m := env("ARDOISE_VISION_MODEL")
+	if m == "" { m = "google/gemini-3.8-flash" }
+	body := "{\"model\":" + q(m) + ",\"reasoning\":{\"effort\":\"low\"},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + q(prompt) + "},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + base64_encode_bytes(img) + "\"}}]}]}"
+	status, res, err := http_request("POST", "https://openrouter.ai/api/v1/chat/completions", []string{"Authorization: Bearer " + env("OPENROUTER_API_KEY"), "Content-Type: application/json"}, body)
+	if err != "" || status != 200 { log_line("vision: " + str(status) + " " + err + " " + substr(res, 0, 300))  return }
+	done := parse(res, Completion{})
+	if len(done.choices) > 0 { reply = done.choices[0].message.content }
+}
+
+func look(question) (out) {
+	w := target()
+	if w.id == "" { return "no focused window to look at" }
+	out = ask_vision(w, "This is the window the learner is looking at. In under 80 words, say what it shows and name the main visible parts. " + question)
+	if out == "" { out = "could not see the window" }
+}
+
+// json_list cuts the JSON array out of a reply that may be fenced.
+func json_list(s) (out) {
+	a := 0 - 1
+	b := 0 - 1
+	raw := bytes(s)
+	for i, _ := range make([]int, len(raw)) {
+		if byte_at(raw, i) == 91 && a < 0 { a = i }
+		if byte_at(raw, i) == 93 { b = i }
+	}
+	if a >= 0 && b > a { out = bytes_str(bytes_sub(raw, a, b + 1)) }
+}
+
+// point_at finds the named things in the focused window and draws an arrow and a label for each.
+// Board units are screen pixels / 1.2, and the board starts 27 px down.
+func point_at(items) (out) {
+	w := target()
+	if w.id == "" { return "no focused window to point at" }
+	before := signature(w.id)
+	reply := json_list(ask_vision(w, "Locate these in the picture: " + join(items, ", ") + ". Reply with JSON only: [{\"name\":\"...\",\"point\":[y,x]}] with y and x from 0 to 1000 relative to the picture, keeping the names as given. Leave out anything you cannot see."))
+	if reply == "" || !json_valid(reply) { return "could not see the window" }
+	found := parse(reply, []Found{})
+	shapes := []Shape{}
+	labels := []Shape{}
+	left := 0.0
+	right := 0.0
+	names := []string{}
+	// top to bottom, so stacked labels do not cross
+	for _, band := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9} {
+		for _, f := range found {
+			if len(f.point) != 2 || int(f.point[0]) / 101 != band { continue }
+			tx := (float(w.x) + f.point[1] / 1000.0 * float(w.w)) / 1.2
+			ty := (float(w.y - 27) + f.point[0] / 1000.0 * float(w.h)) / 1.2
+			width := float(len(f.name)) * 17.0
+			onleft := f.point[1] < 500.0
+			lx := (float(w.x) + 0.02 * float(w.w)) / 1.2 - width
+			if !onleft { lx = (float(w.x) + 0.98 * float(w.w)) / 1.2 }
+			if lx < 70.0 { lx = 70.0 }
+			if lx > 1580.0 - width { lx = 1580.0 - width }
+			ly := ty - 16.0
+			if onleft {
+				if ly < left { ly = left }
+				left = ly + 56.0
+			} else {
+				if ly < right { ly = right }
+				right = ly + 56.0
+			}
+			from := lx + width + 6.0
+			if !onleft { from = lx - 12.0 }
+			shapes = append(shapes, Shape{k: "arrow", x: from, y: ly + 16.0, x2: tx, y2: ty, color: "yellow"})
+			labels = append(labels, Shape{k: "text", x: lx, y: ly, text: f.name, color: "white", size: 28.0})
+			names = append(names, f.name)
+		}
+	}
+	for _, l := range labels { shapes = append(shapes, l) }
+	// the window moved on while the model was looking: these points would be wrong
+	if differs(before, signature(w.id)) { return "the window changed while looking; ask again" }
+	draw_shapes("", shapes, true)
+	write_file_bytes(dir() + "/anchor.gray", before)
+	save("anchor.id", w.id)
+	out = "arrows placed on: " + join(names, ", ")
+	if len(names) < len(items) { out = out + ". Not found: " + str(len(items) - len(names)) + " item(s)" }
+}
+
+// watch notices, locally, that the learner's window changed: stale arrows go and the teacher is told.
+func watch(ws) {
+	previous := signature(target().id)
+	told := previous
+	last := ""
+	for true {
+		sleep(1500)
+		arena {
+			w := target()
+			if w.id != "" {
+				now := signature(w.id)
+				anchor := read_file_bytes(dir() + "/anchor.gray")
+				if len(anchor) > 0 && (read_file(dir() + "/anchor.id") != w.id || differs(anchor, now)) {
+					remove(dir() + "/anchor.gray")
+					draw_shapes("", []Shape{}, true)
+				}
+				// tell the teacher once the screen has settled on something new
+				if !differs(previous, now) && differs(told, now) {
+					told = escape(now)
+					wss_send(ws, "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"[system note, not the learner] Their window changed. Do not reply to this note. Call look before talking about what is on screen.\"}]}}")
+					log_line("window changed")
+				}
+				previous = escape(now)
+			}
+		}
+	}
+}

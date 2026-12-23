@@ -1,0 +1,6 @@
+func self_path() (p) { p = "ardoise.exe" }
+
+func main() {
+	a := args()
+	if len(a) > 1 && a[1] == "pill" { pill() } else if len(a) > 1 { overlay(a[1]) } else { overlay("") }
+}

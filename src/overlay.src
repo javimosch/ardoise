@@ -1,0 +1,205 @@
+extern "raylib" {
+	header "raylib.h"
+	link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11"
+	cstruct Color { r u8 g u8 b u8 a u8 }
+	cstruct Vector2 { x f32 y f32 }
+	cstruct Vector3 { x f32 y f32 z f32 }
+	cstruct Rectangle { x f32 y f32 width f32 height f32 }
+	cstruct Camera3D { position Vector3 target Vector3 up Vector3 fovy f32 projection i32 }
+	cstruct BoundingBox { min Vector3 max Vector3 }
+	cstruct Model {}
+	cstruct Font {}
+	fn SetConfigFlags(u32)   fn SetTraceLogLevel(i32)   fn InitWindow(i32, i32, string)   fn CloseWindow()
+	fn SetWindowPosition(i32, i32)   fn SetTargetFPS(i32)   fn WindowShouldClose() bool
+	fn BeginDrawing()   fn EndDrawing()   fn ClearBackground(Color)
+	fn DrawLineEx(Vector2, Vector2, f32, Color)   fn DrawRing(Vector2, f32, f32, f32, f32, i32, Color)
+	fn DrawRectangleRounded(Rectangle, f32, i32, Color)   fn DrawRectangleRoundedLines(Rectangle, f32, i32, f32, Color)
+	fn DrawCircleV(Vector2, f32, Color)
+	fn LoadFontEx(string, i32, ptr, i32) Font   fn DrawTextEx(Font, string, Vector2, f32, f32, Color)
+	fn MeasureTextEx(Font, string, f32, f32) Vector2
+	fn BeginMode3D(Camera3D)   fn EndMode3D()
+	fn LoadModel(string) Model   fn DrawModelWiresEx(Model, Vector3, Vector3, f32, Vector3, Color)
+	fn GetModelBoundingBox(Model) BoundingBox   fn UnloadModel(Model)
+	fn DrawModelEx(Model, Vector3, Vector3, f32, Vector3, Color)
+	fn GetMouseX() i32   fn GetMouseY() i32   fn IsMouseButtonPressed(i32) bool
+	fn TakeScreenshot(string)
+}
+
+func rgb(r, g, b, a) (c) { c = Color{r, g, b, a} }
+
+func ink(name) (c) {
+	c = rgb(255, 255, 255, 255)
+	if name == "red" { c = rgb(255, 92, 92, 255) }
+	if name == "green" { c = rgb(96, 220, 130, 255) }
+	if name == "blue" { c = rgb(96, 170, 255, 255) }
+	if name == "yellow" { c = rgb(255, 214, 70, 255) }
+	if name == "orange" { c = rgb(255, 150, 50, 255) }
+	if name == "purple" { c = rgb(190, 140, 255, 255) }
+}
+
+func board_font() (f) {
+	cps := alloc(4 * 800)
+	n := 0
+	for i, _ := range make([]int, 560) { poke_i32(cps, n * 4, 32 + i)  n = n + 1 }
+	for i, _ := range make([]int, 208) { poke_i32(cps, n * 4, 8192 + i)  n = n + 1 }
+	f = LoadFontEx("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 64, cps, n)
+	free(cps)
+}
+
+// label draws outlined text so it reads over any desktop.
+func label(font, text, x, y, size, col) {
+	w := MeasureTextEx(font, text, size, 0.0)
+	DrawRectangleRounded(Rectangle{x - 10.0, y - 4.0, w.x + 20.0, w.y + 8.0}, 0.35, 6, rgb(20, 22, 30, 200))
+	DrawTextEx(font, text, Vector2{x, y}, size, 0.0, col)
+}
+
+func stroke(x, y, x2, y2, col) {
+	DrawLineEx(Vector2{x, y}, Vector2{x2, y2}, 11.0, rgb(10, 10, 16, 190))
+	DrawCircleV(Vector2{x2, y2}, 3.0, col)
+	DrawLineEx(Vector2{x, y}, Vector2{x2, y2}, 6.0, col)
+}
+
+// draw_shape maps the 1600x900 board to the screen; t (0..1) is how much is drawn.
+func draw_shape(font, sh, t, k) {
+	c := ink(sh.color)
+	x := sh.x * k
+	y := sh.y * k
+	x2 := sh.x2 * k
+	y2 := sh.y2 * k
+	if sh.k == "text" {
+		size := sh.size
+		if size <= 0.0 { size = 34.0 }
+		n := int(float(len(sh.text)) * t)
+		for n < len(sh.text) && byte_at(bytes(sh.text), n) >= 128 && byte_at(bytes(sh.text), n) < 192 { n = n + 1 }
+		label(font, substr(sh.text, 0, n), x, y, size * k, c)
+		return
+	}
+	if sh.k == "line" || sh.k == "arrow" {
+		ex := x + (x2 - x) * t
+		ey := y + (y2 - y) * t
+		stroke(x, y, ex, ey, c)
+		if sh.k == "arrow" && t >= 1.0 {
+			a := atan2(y - y2, x - x2)
+			stroke(x2, y2, x2 + 26.0 * cos(a + 0.45), y2 + 26.0 * sin(a + 0.45), c)
+			stroke(x2, y2, x2 + 26.0 * cos(a - 0.45), y2 + 26.0 * sin(a - 0.45), c)
+		}
+		return
+	}
+	if sh.k == "rect" {
+		xs := []float{x, x2, x2, x, x}
+		ys := []float{y, y, y2, y2, y}
+		for i, _ := range make([]int, 4) {
+			p := t * 4.0 - float(i)
+			if p > 1.0 { p = 1.0 }
+			if p > 0.0 { stroke(xs[i], ys[i], xs[i] + (xs[i+1] - xs[i]) * p, ys[i] + (ys[i+1] - ys[i]) * p, c) }
+		}
+		return
+	}
+	if sh.k == "circle" {
+		r := sh.r * k
+		DrawRing(Vector2{x, y}, r - 6.0, r + 5.0, 0.0, 360.0 * t, 64, rgb(10, 10, 16, 190))
+		DrawRing(Vector2{x, y}, r - 3.0, r + 3.0, 0.0, 360.0 * t, 64, c)
+	}
+}
+
+func up() (v) { v = Vector3{0.0, 1.0, 0.0} }
+
+// overlay is the transparent, click-through board. shot != "" saves one frame and exits.
+func overlay(shot) {
+	SetTraceLogLevel(4)
+	// transparent | undecorated | topmost | unfocused | mouse passthrough | msaa
+	SetConfigFlags(16 + 8 + 4096 + 2048 + 16384)
+	InitWindow(1920, 1052, "ardoise-board")
+	SetWindowPosition(0, 27)
+	SetTargetFPS(30)
+	font := board_font()
+	births := []int{}
+	scene := load_scene()
+	info := load_model()
+	seen := ""
+	seen_model := ""
+	models := []Model{}
+	loaded := ""
+	size := 1.0
+	mid := 0.0
+	frame := 0
+	k := 1920.0 / 1600.0
+	start := now_ms()
+	for !WindowShouldClose() {
+		now := now_ms()
+		t := read_file(dir() + "/scene.json")
+		if t != seen {
+			seen = t
+			scene = load_scene()
+			if len(scene.shapes) < len(births) { births = []int{} }
+			old := len(births)
+			for i, _ := range make([]int, len(scene.shapes) - old) { births = append(births, now + i * 120) }
+		}
+		mt := read_file(dir() + "/model.json")
+		if mt != seen_model {
+			seen_model = mt
+			info = load_model()
+			if info.path != loaded {
+				if len(models) > 0 { UnloadModel(models[0])  models = []Model{} }
+				loaded = info.path
+				if loaded != "" {
+					m := LoadModel(loaded)
+					bb := GetModelBoundingBox(m)
+					big := bb.max.x - bb.min.x
+					if bb.max.y - bb.min.y > big { big = bb.max.y - bb.min.y }
+					if bb.max.z - bb.min.z > big { big = bb.max.z - bb.min.z }
+					if big <= 0.0 { big = 1.0 }
+					size = 5.6 / big
+					mid = (bb.max.y + bb.min.y) / 2.0
+					models = append(models, m)
+				}
+			}
+		}
+		BeginDrawing()
+		ClearBackground(rgb(0, 0, 0, 0))
+		if len(models) > 0 {
+			BeginMode3D(Camera3D{Vector3{-3.6, 3.0, 11.0}, Vector3{-3.6, 0.0, 0.0}, up(), 40.0, 0})
+			pos := Vector3{0.0, 0.0 - mid * size, 0.0}
+			turn := 40.0 * sin(float(now - start) / 2200.0)
+			DrawModelEx(models[0], pos, up(), turn, Vector3{size, size, size}, rgb(255, 255, 255, 255))
+			EndMode3D()
+		}
+		if scene.title != "" { label(font, scene.title, 960.0 - MeasureTextEx(font, scene.title, 46.0, 0.0).x / 2.0, 100.0, 46.0, ink("yellow")) }
+		for i, sh := range scene.shapes {
+			age := float(now - births[i]) / 600.0
+			if age > 1.0 { age = 1.0 }
+			if age > 0.0 { draw_shape(font, sh, age, k) }
+		}
+		if info.caption != "" && len(models) > 0 { label(font, info.caption, 1300.0, 820.0, 30.0, ink("white")) }
+		if now - parse_int(read_file(dir() + "/seeing")) < 2500 { label(font, "reading your window", 690.0, 40.0, 24.0, ink("orange")) }
+		if info.status != "" { label(font, info.status, 1300.0, 870.0, 24.0, ink("blue")) }
+		EndDrawing()
+		frame = frame + 1
+		if shot != "" && frame == 45 { TakeScreenshot(shot)  break }
+	}
+	CloseWindow()
+}
+
+// pill is the only clickable piece: a small "Stop call" button at the top centre.
+func pill() {
+	SetTraceLogLevel(4)
+	SetConfigFlags(16 + 8 + 4096 + 2048)
+	InitWindow(150, 36, "ardoise-stop")
+	SetWindowPosition(885, 36)
+	SetTargetFPS(20)
+	font := board_font()
+	for !WindowShouldClose() {
+		a := 150
+		x := GetMouseX()
+		y := GetMouseY()
+		if x > 0 && x < 149 && y > 0 && y < 35 { a = 235 }
+		BeginDrawing()
+		ClearBackground(rgb(0, 0, 0, 0))
+		DrawRectangleRounded(Rectangle{0.0, 0.0, 150.0, 36.0}, 1.0, 10, rgb(22, 24, 32, a))
+		DrawCircleV(Vector2{24.0, 18.0}, 6.0, rgb(255, 80, 80, 255))
+		DrawTextEx(font, "Stop call", Vector2{42.0, 9.0}, 18.0, 0.0, rgb(240, 240, 245, a))
+		EndDrawing()
+		if IsMouseButtonPressed(0) { system("'" + self_path() + "' stop >/dev/null 2>&1 &")  break }
+	}
+	CloseWindow()
+}

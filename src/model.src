@@ -1,0 +1,161 @@
+type Choice struct { message Msg }
+type Msg struct { content string }
+type Completion struct { choices []Choice }
+
+func forma_spec() (s) {
+	s = "Forma-Pipe (Z-up, watertight, metres): one `name = expr` per line; ops chain with |. Prims (at=(x,y,z), rot=(rx,ry,rz)): box(sx,sy,sz) cyl(r,h,segs=32,axis=z) cone(r0,r1,h) sphere(r) torus(R,r) pipe(ro,ri,h) revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1) loft([(z,[(x,y),...]),...]) gear(z,m=,h=,bore=) tube([(x,y,z),...],r=). Ops: add(b,at=) cut(b,at=) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) mat(\"name\",color=(r,g,b)) with r,g,b in 0..1. List comprehensions take only range(). Never start a part name with _ (those are not exported). Conventions: x is left-right (the side the viewer sees spans x and z), y is depth, z is up, ground at z=0. box, cyl and sphere are centred on their position. Rods, frames, legs and limbs: name the joint points once, then join them with tube([p,q],r=0.03), so parts meet exactly, e.g.\nseat = (-0.2,0,0.8)\naxle = (-0.6,0,0.35)\nstay = tube([seat,axle],r=0.02) | mat(\"frame\",color=(0.8,0.1,0.1))\nNever index a point (p[0] is a syntax error); place a part on a joint with the at= argument inside the primitive (there is no |at() op), e.g. wheel = torus(0.33,0.035, rot=(90,0,0), at=axle). Wheels have spokes reaching the hub. Never build a vehicle, animal or appliance out of stacked boxes: trace its side outline with 10 to 20 points and extrude it, then stand it up with rot(90,0,0), which turns outline (x,y) into (x,z) centred on y. Cut wheel arches out of the body. Example, a van body:\nbody = extrude2d([(-2,0.35),(2,0.35),(2.05,0.8),(1.4,1.0),(0.9,1.6),(-1.9,1.65),(-2.05,0.9)],-0.85,0.85) | rot(90,0,0) | cut(cyl(0.45,2.2,axis=y), at=(1.3,0,0.35)) | cut(cyl(0.45,2.2,axis=y), at=(-1.3,0,0.35)) | mat(\"van_paint\",color=(0.1,0.3,0.8))\nEnd of example. Put the words paint, metal, chrome or glass in the material name of shiny parts. Draw flat things (tools, leaves, signs) standing in the x-z plane facing the viewer: a ring you should see as a ring is torus(R,r,rot=(90,0,0)). Parts that cross, like two blades, each run straight through the shared pivot point: a blade and its handle lie on one line on opposite sides of it. No ground plate unless the object needs one. Every part must touch another part. To make an arch or opening, cut a cylinder out of a box; never add a torus or a ring for it. Example, a wall with an arched gateway:\nwall = box(6,1,3) | move(0,0,1.5) | cut(cyl(1.6,2,axis=y), at=(0,0,0)) | mat(\"stone_wall\",color=(0.6,0.6,0.6))\nEnd of example. Check that parts do not bury or hide each other. Ground, water and lawns extend at most a little beyond the object, never much longer than it."
+}
+
+// strip_fence keeps only `name = expr` lines, so prose or fences around a script are dropped.
+func strip_fence(s) (out) {
+	for _, line := range split(s, "\n") {
+		l := trim(line)
+		for has_prefix(l, "_") { l = substr(l, 1, len(l)) }
+		parts := split(l, "=")
+		if len(parts) > 1 && len(trim(parts[0])) > 0 && !contains(trim(parts[0]), " ") { out = out + l + "\n" }
+	}
+}
+
+// library is a folder of forma scripts to reuse and learn from.
+func library() (lib) {
+	lib = env("ARDOISE_EXAMPLES")
+	}
+
+// examples returns up to two scripts from a local forma library whose file name shares a word with name.
+func examples(name) (s) {
+	lib := library()
+	files := list_dir(lib)
+	n := 0
+	for _, word := range split(to_lower(name), " ") {
+		if len(word) < 3 { continue }
+		best := ""
+		for _, f := range files {
+			if has_suffix(f, ".forma") && contains(f, word) && (best == "" || len(f) < len(best)) { best = f }
+		}
+		if best != "" && n < 2 && !contains(s, best) {
+			s = s + "\nExample script (" + best + "):\n" + substr(read_file(lib + "/" + best), 0, 2500)
+			n = n + 1
+			log_line("example " + best)
+		}
+	}
+}
+
+func write_script(ask, name, previous, error) (script) {
+	system_prompt := "You write forma scripts for teaching illustrations. " + forma_spec() + " Keep every part a separate variable with its own bright material, parts touching, under 15 parts, about 2 m tall. Do not union parts. Surfaces that are brick, roof tiles, wood, stone or grass get a real texture: put exactly that word (brick, roof, wood, stone, grass) in the material name, e.g. mat(\"brick_front\",color=(0.7,0.3,0.2)). Details such as windows and doors must stick out slightly from the walls. Reply with the script only."
+	shown := examples(name)
+	if shown != "" { system_prompt = system_prompt + " Learn the construction style from these (keep the texture words above in material names):" + shown }
+	user := ask
+	if error != "" { user = ask + "\nYour script failed:\n" + previous + "\nError:\n" + error + "\nFix it." }
+	m := env("ARDOISE_SCRIPT_MODEL")
+	if m == "" { m = "anthropic/claude-haiku-5.5" }
+	body := "{\"model\":" + q(m) + "," + reasoning(m) + "\"messages\":[{\"role\":\"system\",\"content\":" + q(system_prompt) + "},{\"role\":\"user\",\"content\":" + q(user) + "}]}"
+	status, res, err := http_request("POST", "https://openrouter.ai/api/v1/chat/completions", []string{"Authorization: Bearer " + env("OPENROUTER_API_KEY"), "Content-Type: application/json"}, body)
+	if err != "" || status != 200 { log_line("script model: " + str(status) + " " + err + " " + substr(res, 0, 300))  return }
+	c := parse(res, Completion{})
+	if len(c.choices) > 0 { script = strip_fence(c.choices[0].message.content) }
+}
+
+// forma is third-party GPL code running model-written scripts: always jailed, one writable folder, no network, no env.
+func forma_eval(work) (code, out) {
+	// a desktop launcher has no shell setup, so prefer the newest nvm node over the system one
+	node := "$(n=$(ls -d \"$HOME\"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -1); dirname $(dirname $(realpath \"${n:-$(command -v node)}\")))"
+	c, o, e := exec("timeout 40 cell run --bind '" + app_dir() + "/vendor/forma/package:/forma:ro' --bind '" + work + ":/work:rw' --bind " + node + ":/node:ro --workdir /work -- /node/bin/node /forma/bin/forma.mjs eval --scene --out m.glb m.forma 2>&1")
+	code = c
+	out = o + e
+}
+
+// review shows the script model's result to a model that can see, and returns a corrected script ("" = keep it).
+func review(ask, script, glb, work) (better) {
+	c, o, e := exec("DIAVOLO_TELEMETRY=0 timeout 20 diavolo shot '" + glb + "' -o '" + work + "/shot.png' --views front,34 --size 450")
+	png := read_file_bytes(work + "/shot.png")
+	if c != 0 || len(png) == 0 { return }
+	m := env("ARDOISE_CRITIC_MODEL")
+	if m == "" { m = "anthropic/claude-haiku-5.5" }
+	text := "Two views of a 3D teaching illustration made by this forma script. " + forma_spec() + "\nRequest: " + ask + "\nScript:\n" + script + "\nLook for floating or disconnected parts, missing parts, wrong proportions and wrong orientation. If it already reads clearly, reply exactly OK. Otherwise reply with the full corrected script only, keeping the material names."
+	body := "{\"model\":" + q(m) + ",\"reasoning\":{\"enabled\":false},\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":" + q(text) + "},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64," + base64_encode_bytes(png) + "\"}}]}]}"
+	status, res, err := http_request("POST", "https://openrouter.ai/api/v1/chat/completions", []string{"Authorization: Bearer " + env("OPENROUTER_API_KEY"), "Content-Type: application/json"}, body)
+	if err != "" || status != 200 { log_line("review: " + str(status) + " " + err + " " + substr(res, 0, 300))  return }
+	done := parse(res, Completion{})
+	if len(done.choices) == 0 { return }
+	reply := strip_fence(done.choices[0].message.content)
+	if contains(reply, "mat(") { better = reply }
+}
+
+func texture(glb) {
+	c, o, e := exec("/usr/bin/python3 -I '" + app_dir() + "/tools/texture.py' '" + glb + "' '" + app_dir() + "/textures' 2>&1")
+	log_line("texture " + str(c) + " " + substr(o + e, 0, 300))
+}
+
+func build_model() {
+	a := parse(read_file(dir() + "/request.json"), ShowArgs{})
+	old := load_model()
+	old.rev = now_ms()
+	old.status = "modelling " + a.name + "..."
+	save("model.json", json(old))
+	work := dir() + "/m" + str(now_ms())
+	mkdir(work)
+	script := ""
+	out := ""
+	// an object the library already has is shown as is; asking for it again means a change, so the model writes it
+	key := replace(to_lower(trim(a.name)), " ", "_")
+	ready := ""
+	previous_key := read_file(dir() + "/last.txt")
+	if key != previous_key { ready = read_file(library() + "/" + replace(key, "/", "") + ".forma") }
+	save("last.txt", key)
+	ask := "Object: " + a.name + ". " + a.description
+	if key == previous_key {
+		before := read_file(dir() + "/last.forma")
+		if before != "" { ask = ask + "\nThe learner was not satisfied with this previous script. Rewrite it properly, changing whatever is wrong:\n" + before }
+	}
+	// a newer request wins: an older build that finishes late must not replace it
+	mine := str(now_ms())
+	save("current.txt", mine)
+	for _, attempt := range []int{1, 2} {
+		if ready != "" && attempt == 1 {
+			script = ready
+			log_line("library " + key)
+		} else {
+			script = write_script(ask, a.name, script, out)
+		}
+		if script == "" { break }
+		write_file(work + "/m.forma", script)
+		code, o := forma_eval(work)
+		out = substr(o, 0, 900)
+		log_line("forma try " + str(attempt) + " exit " + str(code) + " " + out)
+		if code == 0 && file_size(work + "/m.glb") > 0 {
+			glb := work + "/m.glb"
+			texture(glb)
+			if read_file(dir() + "/current.txt") != mine { return }
+			save("last.forma", script)
+			save("model.json", json(Thing3D{rev: now_ms(), path: glb, caption: a.caption, status: "checking..."}))
+			fixed := ""
+			if ready == "" { fixed = review(a.name + ". " + a.description, script, glb, work) }
+			if fixed != "" {
+				w2 := work + "/v2"
+				mkdir(w2)
+				write_file(w2 + "/m.forma", fixed)
+				c2, o2 := forma_eval(w2)
+				log_line("review fix exit " + str(c2) + " " + substr(o2, 0, 200))
+				if c2 == 0 && file_size(w2 + "/m.glb") > 0 {
+					glb = w2 + "/m.glb"
+					texture(glb)
+				}
+			} else {
+				log_line("review ok")
+			}
+			if read_file(dir() + "/current.txt") != mine { return }
+			save("model.json", json(Thing3D{rev: now_ms(), path: glb, caption: a.caption, status: ""}))
+			println("{\"ok\":true,\"path\":" + q(glb) + "}")
+			return
+		}
+	}
+	save("say.txt", "[system note, not the learner] The 3D model of " + a.name + " failed to build. Say so briefly and offer to retry or draw a diagram.")
+	old.status = "could not model " + a.name
+	save("model.json", json(old))
+}
+
+// some models refuse to have reasoning switched off; ask those for the least.
+func reasoning(m) (r) {
+	r = "\"reasoning\":{\"enabled\":false},"
+	if contains(m, "sonnet") || contains(m, "opus") { r = "\"reasoning\":{\"effort\":\"low\"}," }
+}

@@ -1,0 +1,155 @@
+type Str struct { v string }
+type DrawArgs struct { title string  clear bool  shapes []Shape }
+type ShowArgs struct { name string  description string  caption string }
+
+func unquote(tok) (s) {
+	if tok != "" { s = parse("{\"v\":" + tok + "}", Str{}).v }
+}
+
+func jstr(msg, path) (s) {
+	v, err := json_get(msg, path)
+	if err == "" { s = unquote(v) }
+}
+
+func q(s) (out) { out = json(s) }
+
+func log_line(s) { eprintln(str(now_ms()) + " " + s) }
+
+func tools_json() (s) {
+	shape := "{\"type\":\"object\",\"properties\":{\"k\":{\"type\":\"string\",\"enum\":[\"text\",\"line\",\"arrow\",\"rect\",\"circle\"]},\"x\":{\"type\":\"number\"},\"y\":{\"type\":\"number\"},\"x2\":{\"type\":\"number\",\"description\":\"end point of line, arrow or opposite corner of rect\"},\"y2\":{\"type\":\"number\"},\"r\":{\"type\":\"number\",\"description\":\"circle radius\"},\"text\":{\"type\":\"string\"},\"color\":{\"type\":\"string\",\"enum\":[\"white\",\"red\",\"green\",\"blue\",\"yellow\",\"orange\",\"purple\"]},\"size\":{\"type\":\"number\"}},\"required\":[\"k\",\"x\",\"y\"]}"
+	draw := "{\"type\":\"function\",\"name\":\"draw\",\"description\":\"Draw 2D shapes and text on the learner's screen. Canvas is 1600x900, origin top-left. Shapes are added to what is already there unless clear is true.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"clear\":{\"type\":\"boolean\"},\"shapes\":{\"type\":\"array\",\"items\":" + shape + "}},\"required\":[\"shapes\"]}}"
+	show := "{\"type\":\"function\",\"name\":\"show_3d\",\"description\":\"Build a 3D model and show it rotating on the right third of the screen (x above 1050). Takes a few seconds: keep talking while it builds.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\",\"description\":\"the whole object: parts, proportions, colours and materials (brick, roof, wood, stone, grass)\"},\"caption\":{\"type\":\"string\"}},\"required\":[\"name\",\"description\"]}}"
+	wipe := "{\"type\":\"function\",\"name\":\"clear_board\",\"description\":\"Erase all drawings and the 3D model.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}"
+	see := "{\"type\":\"function\",\"name\":\"look\",\"description\":\"See the window the learner is focused on. Returns a short description.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"question\":{\"type\":\"string\"}}}}"
+	point := "{\"type\":\"function\",\"name\":\"point_at\",\"description\":\"Put arrows and labels on things in the learner's window. Give 1 to 5 short names of visible things. Replaces previous arrows.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"items\"]}}"
+	s = "[" + draw + "," + show + "," + wipe + "," + see + "," + point + "]"
+}
+
+func language() (l) {
+	l = env("ARDOISE_LANG")
+	if l == "" { l = "English" }
+}
+
+func instructions() (s) {
+	s = "You are Ardoise, a warm, concise teacher who draws on the learner's screen while speaking. Start by greeting them in one sentence and asking what they want you to draw to teach them something. Then teach in small steps: draw with the draw tool as you explain (short labels, few shapes per step, keep the left two thirds of the canvas for 2D, below y=170), and use show_3d when a 3D object helps understanding. After each step ask a short question or whether to go on. When the learner talks about something on their screen (an image, a diagram, a page), call look, then explain it a few parts at a time with point_at, and do not use draw or show_3d over it. Otherwise, for any physical object (house, animal, machine, organ, molecule) use show_3d, not 2D outlines. show_3d has real brick, roof, wood, stone and grass textures: when asked for texture, colour or a change, call show_3d again with the full updated description; never imitate texture with lines. Do not draw over the 3D model; keep 2D shapes to diagrams and labels. The learner speaks " + language() + "; speak and understand that language unless they clearly ask to switch. If what you heard is unclear, odd or off topic, ask them to repeat instead of guessing. Call show_3d once per request and only build a different object when they clearly name it. If they dislike the model or ask for a change, call show_3d with the same name and put their complaint and what to change in the description."
+}
+
+func run_tool(name, raw) (out) {
+	out = "ok"
+	if name == "draw" {
+		a := parse(raw, DrawArgs{})
+		n := draw_shapes(a.title, a.shapes, a.clear)
+		out = "drawn, " + str(n) + " shapes on screen"
+	} else if name == "show_3d" {
+		sa := parse(raw, ShowArgs{})
+		if sa.caption == "" { sa.caption = sa.name }
+		save("request.json", json(sa))
+		system("'" + self_path() + "' model >>'" + dir() + "/model.log' 2>&1 &")
+		out = "building; it will appear on the right in a few seconds"
+	} else if name == "look" {
+		out = look(parse(raw, LookArgs{}).question)
+	} else if name == "point_at" {
+		out = point_at(parse(raw, PointArgs{}).items)
+	} else if name == "clear_board" {
+		clear_board()
+	} else {
+		out = "unknown tool"
+	}
+}
+
+func user_turn(ws, text) {
+	wss_send(ws, "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":" + q(text) + "}]}}")
+	wss_send(ws, "{\"type\":\"response.create\"}")
+}
+
+// mic_loop streams the microphone and forwards lines queued by `ardoise say`.
+func mic_loop(ws, use_mic) {
+	h := 0
+	if use_mic { h = audio_open(true) }
+	p := alloc(1920)
+	for true {
+		if h != 0 && pa_simple_read(h, p, 1920, 0) >= 0 {
+			arena { wss_send(ws, "{\"type\":\"input_audio_buffer.append\",\"audio\":\"" + base64_encode_bytes(ptr_bytes(p, 1920)) + "\"}") }
+		} else {
+			sleep(40)
+		}
+		arena {
+			said := read_file(dir() + "/say.txt")
+			if said != "" {
+				remove(dir() + "/say.txt")
+				user_turn(ws, trim(said))
+			}
+		}
+	}
+}
+
+// speaker plays queued audio; a message on cut drops what is still queued.
+func speaker(audio, cut) {
+	h := audio_open(false)
+	for true {
+		b64 := <-audio
+		select {
+		case <-cut:
+			for true {
+				select {
+				case <-audio:
+				default:
+					break
+				}
+			}
+			pa_simple_flush(h, 0)
+		default:
+			arena { play(h, base64_decode_bytes(b64)) }
+		}
+	}
+}
+
+func session(model, use_mic) {
+	key := env("OPENROUTER_API_KEY")
+	if key == "" { fail(90, "not_authenticated", "OPENROUTER_API_KEY is not set; run ardoise start") }
+	ws := wss_open("wss://openrouter.ai/api/alpha/realtime?model=" + model, []string{"Authorization: Bearer " + key})
+	if ws == 0 { fail(100, "integration", "could not open the realtime session for " + model + " (a 403 here usually means the key's remaining budget is too low)") }
+	wss_send(ws, "{\"type\":\"session.update\",\"session\":{\"type\":\"realtime\",\"instructions\":" + q(instructions()) + ",\"output_modalities\":[\"audio\"],\"audio\":{\"input\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000},\"turn_detection\":{\"type\":\"server_vad\"}},\"output\":{\"format\":{\"type\":\"audio/pcm\",\"rate\":24000}}},\"tools\":" + tools_json() + ",\"tool_choice\":\"auto\"}}")
+	audio := make(chan string)
+	cut := make(chan int)
+	go speaker(audio, cut)
+	greeted := false
+	gemini := contains(model, "gemini")
+	for true {
+		msg := wss_recv(ws)
+		if msg == "" { break }
+		t := jstr(msg, ".type")
+		if t == "response.output_audio.delta" || t == "response.audio.delta" {
+			audio <- jstr(msg, ".delta")
+			continue
+		}
+		log_line("event " + t)
+		if t == "session.updated" || t == "session.created" {
+			if !greeted && t == "session.updated" {
+				greeted = true
+				save("ready", "1")
+				user_turn(ws, "Hello!")
+				go mic_loop(ws, use_mic)
+				go watch(ws)
+			}
+		} else if t == "input_audio_buffer.speech_started" {
+			cut <- 1
+			audio <- ""
+		} else if t == "response.function_call_arguments.done" {
+			name := jstr(msg, ".name")
+			raw := jstr(msg, ".arguments")
+			log_line("tool " + name + " " + raw)
+			result := run_tool(name, raw)
+			wss_send(ws, "{\"type\":\"conversation.item.create\",\"item\":{\"type\":\"function_call_output\",\"call_id\":" + q(jstr(msg, ".call_id")) + ",\"output\":" + q(result) + "}}")
+			if !gemini { wss_send(ws, "{\"type\":\"response.create\"}") }
+		} else if t == "openrouter.session.cost" {
+			log_line("cost " + msg)
+		} else if t == "error" {
+			log_line("error " + msg)
+		} else if t == "response.output_audio_transcript.done" || t == "conversation.item.input_audio_transcription.completed" {
+			log_line("heard " + jstr(msg, ".transcript"))
+		}
+	}
+	log_line("session closed")
+	for _, name := range []string{"overlay", "pill"} { kill_part(name) }
+}

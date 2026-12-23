@@ -1,0 +1,43 @@
+type Shape struct { k string  x float  y float  x2 float  y2 float  r float  text string  color string  size float }
+type Scene struct { rev int  title string  shapes []Shape }
+type Thing3D struct { rev int  path string  caption string  status string }
+
+func dir() (d) {
+	d = env("ARDOISE_DIR")
+	if d == "" && env("XDG_RUNTIME_DIR") != "" { d = env("XDG_RUNTIME_DIR") + "/ardoise" }
+	if d == "" { d = env("HOME") + "/.cache/ardoise"  mkdir(env("HOME") + "/.cache") }
+	mkdir(d)
+}
+
+func save(name, text) {
+	p := dir() + "/" + name
+	write_file(p + ".tmp", text)
+	rename(p + ".tmp", p)
+}
+
+func load_scene() (s) {
+	t := read_file(dir() + "/scene.json")
+	if t != "" { s = parse(t, Scene{}) }
+}
+
+func load_model() (m) {
+	t := read_file(dir() + "/model.json")
+	if t != "" { m = parse(t, Thing3D{}) }
+}
+
+// draw_shapes adds shapes to the board; a non-empty title or clear starts it over.
+func draw_shapes(title, shapes, clear) (n) {
+	s := load_scene()
+	if clear { s.shapes = []Shape{}  s.title = "" }
+	if title != "" { s.title = title }
+	for _, x := range shapes { s.shapes = append(s.shapes, x) }
+	s.rev = now_ms()
+	save("scene.json", json(s))
+	n = len(s.shapes)
+}
+
+func clear_board() {
+	remove(dir() + "/anchor.gray")
+	draw_shapes("", []Shape{}, true)
+	save("model.json", json(Thing3D{rev: now_ms(), path: "", caption: "", status: ""}))
+}
